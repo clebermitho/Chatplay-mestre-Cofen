@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChatPlay Mestre Cofen
 // @namespace    chatplay.mestre.cofen
-// @version      1.0.6
+// @version      1.0.7
 // @description  Para o Cofen no ChatPlay do CRM: apresentação automática do Coren (ou pedido de CPF sem vínculo), dados do cliente com copiar, sinalizados com aviso, retomada em lote, pasta na fila, contagem por cliente e WallPaper.
 // @author       Elite Team
 // @match        https://crm.pagueplay.com.br/*
@@ -17,7 +17,7 @@
 // ==/UserScript==
 
 /*
- * ChatPlay Mestre Cofen 1.0.6
+ * ChatPlay Mestre Cofen 1.0.7
  * ============================
  * Sucessor do «AutoMensagem COREN» (v11, do chat antigo) para o ChatPlay do CRM
  * (crm.pagueplay.com.br/chatplay e crm.bookplay.com.br/chatplay), com as ferramentas do Mestre que servem ao Cofen.
@@ -43,7 +43,7 @@
 (function () {
   'use strict';
 
-  const VERSAO = '1.0.6';
+  const VERSAO = '1.0.7';
   /** Carteira desta versão: 'cofen' (crm.pagueplay.com.br) ou 'bookplay' (crm.bookplay.com.br). */
   const CARTEIRA = 'cofen';
   const NOME_CARTEIRA = 'Cofen';
@@ -1423,6 +1423,41 @@
     return primeiroVisivel(SEL.pesquisarConversa)?.parentElement || null;
   }
   const nomeNaTela = () => (cabecalho()?.querySelector(SEL.nomeNoCabecalho)?.textContent || '').trim();
+  /**
+   * Id do atendimento da conversa aberta, lido da própria tela: o painel do chat
+   * recebe o atendimento na prop `attendance`; sem ela, vale a linha selecionada da fila.
+   * O CRM guarda em cache as conversas já abertas: voltar a uma delas não chama
+   * GET /messages de novo, então só a rede não basta para saber que a conversa mudou.
+   */
+  function atendimentoNaTela() {
+    const fibra = el => { const k = Object.keys(el).find(x => x.startsWith('__reactFiber$')); return k ? el[k] : null; };
+    const valido = id => (id != null && /^\d+$/.test(String(id)) ? String(id) : null);
+    const cab = cabecalho();
+    if (cab) {
+      try {
+        for (let f = fibra(cab), i = 0; f && i < 60; i++, f = f.return) {
+          const a = f.memoizedProps?.attendance;
+          if (a && typeof a === 'object' && a.id != null) return valido(a.id);
+        }
+      } catch { /* sem acesso às props */ }
+    }
+    for (const l of linhas()) {
+      try {
+        for (let f = fibra(l), i = 0; f && i < 6; i++, f = f.return) {
+          const p = f.memoizedProps;
+          if (p?.selected === true && p.attendment?.id != null) return valido(p.attendment.id);
+        }
+      } catch { /* sem acesso às props */ }
+    }
+    return null;
+  }
+  /** Conversa trocada na tela sem passar pela rede (cache do CRM): avisa como se tivesse aberto. */
+  function sincronizarConversa() {
+    const id = atendimentoNaTela();
+    if (!id || id === ponte.atendimentoId) return;
+    ponte.atendimentoId = id;
+    ponte.emitir('atendimento', id);
+  }
   function campoDoChat() {
     const c = document.querySelector(SEL.campo);
     return c && visivel(c) ? c : null;
@@ -4603,6 +4638,8 @@ svg{flex:none;display:block}
     estilo('mst-pagina', cssDaPagina());
     montarPainel();
     iniciarObservador();
+    // Primeira tarefa do ciclo: os módulos seguintes já enxergam a conversa certa
+    aoMudarPagina('conversa', sincronizarConversa);
     setorFila.iniciar();
     cronometro.iniciar();
     sinalizados.iniciar();
